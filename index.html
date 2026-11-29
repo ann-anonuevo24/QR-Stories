@@ -51,8 +51,8 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 
 <!-- Invalid or missing link -->
 <section id="invalid" class="hide">
-  <h1>This link isn't valid</h1>
-  <p class="sub">Scan the QR code at your event to open the shared album. If you were sent a link, ask the host for a new one.</p>
+  <h1 id="invTitle">This link isn't valid</h1>
+  <p class="sub" id="invText">Scan the QR code at your event to open the shared album. If you were sent a link, ask the host for a new one.</p>
 </section>
 
 <!-- Studio: you create events and get the links (open this page with ?studio) -->
@@ -70,6 +70,8 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
       <input type="text" id="nLabel" placeholder="e.g. Reyes wedding, Dec 12">
       <label for="nBride">Bride's name</label><input type="text" id="nBride">
       <label for="nGroom">Groom's name</label><input type="text" id="nGroom">
+      <label for="nEmail">Client email (used to send them their private link)</label>
+      <input type="text" id="nEmail" inputmode="email" autocomplete="off" placeholder="client@example.com">
       <label for="nTag">Tagline or caption</label><input type="text" id="nTag" maxlength="140">
       <p><button id="nCreate">Create event</button> <span id="nMsg"></span></p>
     </div>
@@ -86,6 +88,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 
   <div class="panel hide" id="admin">
     <h2>Edit your page</h2>
+    <p class="meta">This is the manage page. Keep this link to yourself. Clients get a separate view and download link.</p>
     <label for="eBride">Bride's name</label><input type="text" id="eBride">
     <label for="eGroom">Groom's name</label><input type="text" id="eGroom">
     <label for="eTag">Tagline or caption</label><input type="text" id="eTag" maxlength="140">
@@ -96,16 +99,27 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
     </div>
     <p><button id="saveSet">Save changes</button> <span id="saveMsg" aria-live="polite"></span></p>
     <h2>Guest QR code</h2>
-    <p class="meta">Only people who scan this code can see or add photos and videos.</p>
-    <div id="qr"></div>
-    <p class="noprint"><button class="ghost" onclick="print()">Print QR code</button></p>
+    <div id="qrBox">
+      <p class="meta">Only people who scan this code can see or add photos and videos.</p>
+      <div id="qr"></div>
+      <p class="noprint"><button class="ghost" onclick="print()">Print QR code</button></p>
+    </div>
+    <p class="meta hide" id="qrOff">The guest QR code is switched off right now, so guests cannot open this album. Only you can see it with this page.</p>
   </div>
 
-  <label for="gname">Your name (optional)</label>
-  <input type="text" id="gname" placeholder="e.g. Tita Marites" autocomplete="name">
-  <label class="drop"><b>Tap to add photos or videos</b><span>You can pick many at once</span>
-    <input type="file" id="files" accept="image/*,video/*" multiple></label>
-  <div id="queue" aria-live="polite"></div>
+  <div class="panel hide" id="dlBox">
+    <h2>Download everything</h2>
+    <p class="meta">Saves every photo and video to your device as zip files. Your browser may ask to allow several downloads.</p>
+    <p><button id="dlAll">Download all</button> <span id="dlMsg" class="meta" aria-live="polite"></span></p>
+  </div>
+
+  <div id="uploadBox">
+    <label for="gname">Your name (optional)</label>
+    <input type="text" id="gname" placeholder="e.g. Tita Marites" autocomplete="name">
+    <label class="drop"><b>Tap to add photos or videos</b><span>You can pick many at once</span>
+      <input type="file" id="files" accept="image/*,video/*" multiple></label>
+    <div id="queue" aria-live="polite"></div>
+  </div>
 
   <h2>Shared so far</h2>
   <p class="meta"><span id="count"></span> <button class="ghost" id="refresh" style="padding:4px 12px;margin-left:8px">Refresh</button></p>
@@ -117,6 +131,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const CFG = window.APP_CONFIG;  // edit config.js, not this file
 
@@ -124,18 +139,21 @@ const sb = supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const base = location.origin + location.pathname;
-let E = null, token = params.get("e"), adminKey = params.get("a"), busy = 0;
+let E = null, token = params.get("e"), adminKey = params.get("a"), clientKey = params.get("c"), busy = 0;
 
 const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; };
 const pub = (p, opts) => sb.storage.from(CFG.BUCKET).getPublicUrl(p, opts).data.publicUrl;
 const show = id => ["invalid", "studio", "event"].forEach(s => $(s).classList.toggle("hide", s !== id));
-const fetchEvent = () => adminKey ? rpc("admin_gallery", { p_admin: adminKey }) : rpc("get_gallery", { p_token: token });
+const fetchEvent = () => adminKey ? rpc("admin_gallery", { p_admin: adminKey })
+  : clientKey ? rpc("client_gallery", { p_client: clientKey })
+  : rpc("get_gallery", { p_token: token });
 
 async function boot(){
   if (params.has("studio")) { show("studio"); return; }
   try {
-    E = (token || adminKey) ? await fetchEvent() : null;
+    E = (token || adminKey || clientKey) ? await fetchEvent() : null;
     if (!E) return show("invalid");
+    if (E.closed) return showClosed();
     token = E.token || token;
     if (adminKey) initAdmin();
     renderEvent();
@@ -143,7 +161,12 @@ async function boot(){
   } catch (e) { show("invalid"); }
 }
 
-async function refresh(){ E = await fetchEvent(); if (E) renderEvent(); }
+function showClosed(){
+  $("invTitle").textContent = "This album is closed";
+  $("invText").textContent = "The host has switched off guest access for this album. Please contact the couple or host if you need photos from it.";
+  show("invalid");
+}
+async function refresh(){ E = await fetchEvent(); if (E && E.closed) return showClosed(); if (E) renderEvent(); }
 $("refresh").onclick = () => refresh().catch(() => {});
 
 function renderEvent(){
@@ -151,9 +174,12 @@ function renderEvent(){
   const names = E.bride && E.groom ? `${E.bride} & ${E.groom}` : (E.label && adminKey ? E.label : CFG.FALLBACK_TITLE);
   $("title").textContent = names;
   document.title = names + " – shared album";
-  $("tag").textContent = E.tagline || "Add the photos and videos you take today. They go straight to the couple.";
+  $("tag").textContent = E.tagline || (clientKey ? "All the photos and videos your guests shared." : "Add the photos and videos you take today. They go straight to the couple.");
+  $("uploadBox").classList.toggle("hide", !!clientKey);
+  $("dlBox").classList.toggle("hide", !(adminKey || clientKey));
   $("cover").classList.toggle("hide", !E.cover_photo);
   if (E.cover_photo) $("coverImg").src = pub(E.cover_photo);
+  if (adminKey){ $("qrBox").classList.toggle("hide", !E.guest_enabled); $("qrOff").classList.toggle("hide", E.guest_enabled); }
   const up = E.uploads || [];
   $("count").textContent = up.length ? `${up.length} photos and videos` : "Nothing here yet. Be the first to share.";
   $("grid").replaceChildren(...up.map(u => {
@@ -199,7 +225,9 @@ async function uploadOne(file, guest){
   const { error } = await sb.storage.from(CFG.BUCKET).upload(path, file, { contentType: file.type || "application/octet-stream" });
   if (error) return fail("did not upload. Tap to add it again.");
   try {
-    await rpc("add_upload", { p_token: token, p_path: path, p_kind: (file.type || "").startsWith("video") ? "video" : "image", p_guest: guest });
+    const kind = (file.type || "").startsWith("video") ? "video" : "image";
+    await (adminKey ? rpc("admin_add_upload", { p_admin: adminKey, p_path: path, p_kind: kind, p_guest: guest })
+                    : rpc("add_upload", { p_token: token, p_path: path, p_kind: kind, p_guest: guest }));
   } catch (e) { return fail("uploaded but could not be added to the album."); }
   bar.style.width = "100%"; label.textContent = `${file.name} uploaded. Thank you!`; label.className = "ok";
 }
@@ -247,6 +275,37 @@ $("saveSet").onclick = async () => {
   } catch (e) { msg.className = "err"; msg.textContent = "Could not save: " + (e.message || e); }
 };
 
+/* ---- Download everything as zip files ---- */
+$("dlAll").onclick = async () => {
+  const items = (E && E.uploads) || [];
+  const btn = $("dlAll"), msg = $("dlMsg"); msg.className = "meta";
+  if (!items.length){ msg.textContent = "There is nothing to download yet."; return; }
+  btn.disabled = true; busy++;
+  const PART = 250 * 1048576, base0 = ((E.bride && E.groom) ? `${E.bride}-${E.groom}` : "album").replace(/[^\w-]+/g, "_");
+  let zip = new JSZip(), size = 0, part = 1, n = 0;
+  const flush = async () => {
+    if (!size) return;
+    msg.textContent = `Preparing zip file ${part}…`;
+    const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${base0}-part${part}.zip`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    part++; zip = new JSZip(); size = 0;
+  };
+  try {
+    for (const u of items){
+      const r = await fetch(pub(u.path)); if (!r.ok) throw new Error("a file could not be fetched");
+      const b = await r.blob();
+      const ext = (u.path.split(".").pop() || "bin").toLowerCase();
+      zip.file(`${String(++n).padStart(4, "0")}_${(u.guest || "Guest").replace(/[^\w-]+/g, "_")}.${ext}`, b);
+      size += b.size; msg.textContent = `Collecting ${n} of ${items.length}…`;
+      if (size >= PART) await flush();
+    }
+    await flush();
+    msg.className = "ok"; msg.textContent = `Done. ${n} files saved in ${part - 1} zip file${part - 1 > 1 ? "s" : ""}.`;
+  } catch (e) { msg.className = "err"; msg.textContent = "Download stopped: " + (e.message || e) + ". Please try again."; }
+  btn.disabled = false; busy--;
+};
+
 /* ---- Studio: create events, copy links ---- */
 let ownerKey = "";
 $("sLogin").onclick = async () => {
@@ -258,9 +317,9 @@ $("nCreate").onclick = async () => {
   const m = $("nMsg"); m.className = ""; m.textContent = "Creating…";
   try {
     await rpc("studio_create", { p_owner: ownerKey, p_label: $("nLabel").value.trim(), p_bride: $("nBride").value.trim(),
-      p_groom: $("nGroom").value.trim(), p_tagline: $("nTag").value.trim() });
+      p_groom: $("nGroom").value.trim(), p_tagline: $("nTag").value.trim(), p_email: $("nEmail").value.trim() });
     renderEvents(await rpc("studio_list", { p_owner: ownerKey }));
-    for (const id of ["nLabel", "nBride", "nGroom", "nTag"]) $(id).value = "";
+    for (const id of ["nLabel", "nBride", "nGroom", "nEmail", "nTag"]) $(id).value = "";
     m.className = "ok"; m.textContent = "Event created. Its links are in the list below.";
   } catch (e) { m.className = "err"; m.textContent = "Could not create it: " + (e.message || e); }
 };
@@ -274,17 +333,47 @@ function renderEvents(list){
     const d = document.createElement("div"); d.className = "item";
     const h = document.createElement("b"); h.textContent = ev.label;
     const m = document.createElement("div"); m.className = "meta";
-    m.textContent = `${ev.count} uploads, created ${new Date(ev.created_at).toLocaleDateString()}`;
+    m.textContent = `${ev.count} uploads, created ${new Date(ev.created_at).toLocaleDateString()}. Guest QR: ${ev.guest_enabled ? "on" : "OFF"}.` +
+      (ev.client_email ? ` Client: ${ev.client_email}` : "");
     const acts = document.createElement("div"); acts.className = "acts";
+    const manageUrl = `${base}?a=${ev.admin_key}`;
+    const clientUrl = `${base}?c=${ev.client_key}`;
+    const reload = async () => renderEvents(await rpc("studio_list", { p_owner: ownerKey }));
+
     const open = document.createElement("a"); open.className = "btn"; open.target = "_blank"; open.rel = "noopener";
-    open.href = `${base}?a=${ev.admin_key}`; open.textContent = "Open admin page and QR";
-    const reset = document.createElement("button"); reset.className = "ghost"; reset.textContent = "Reset admin link";
-    reset.onclick = async () => {
-      if (!confirm("This switches off the current admin link and creates a new one. Guest QR codes keep working. Continue?")) return;
-      try { await rpc("studio_reset_admin", { p_owner: ownerKey, p_event: ev.id }); renderEvents(await rpc("studio_list", { p_owner: ownerKey })); }
-      catch (e) { alert("Could not reset it."); }
+    open.href = manageUrl; open.textContent = "Open manage page (edit and QR)";
+    acts.append(open);
+
+    if (ev.client_email){
+      const names = ev.bride && ev.groom ? `${ev.bride} & ${ev.groom}` : "your event";
+      const body = `Hello!\n\nHere is your private album page for ${names}. Use it to view and download all the photos and videos your guests share.\n\n${clientUrl}\n\nPlease keep this link private, because anyone who has it can view and download the album.\n\nThank you!`;
+      const mail = document.createElement("a"); mail.className = "btn ghost";
+      mail.href = `mailto:${ev.client_email}?subject=${encodeURIComponent("Your private album page")}&body=${encodeURIComponent(body)}`;
+      mail.textContent = "Email link to client"; acts.append(mail);
+    }
+
+    const toggle = document.createElement("button"); toggle.className = "ghost";
+    toggle.textContent = ev.guest_enabled ? "Switch off guest QR" : "Switch on guest QR";
+    toggle.onclick = async () => {
+      const msg = ev.guest_enabled
+        ? "Guests will no longer be able to open or add to this album. The client link keeps working. Continue?"
+        : "Guests with the QR code will be able to open and add to this album again. Continue?";
+      if (!confirm(msg)) return;
+      try { await rpc("studio_set_guest", { p_owner: ownerKey, p_event: ev.id, p_enabled: !ev.guest_enabled }); await reload(); }
+      catch (e) { alert("Could not change it."); }
     };
-    acts.append(open, copyBtn(`${base}?e=${ev.token}`, "Copy guest link"), copyBtn(`${base}?a=${ev.admin_key}`, "Copy admin link"), reset);
+
+    const mkReset = (label, fn, text) => {
+      const b = document.createElement("button"); b.className = "ghost"; b.textContent = label;
+      b.onclick = async () => {
+        if (!confirm(text)) return;
+        try { await rpc(fn, { p_owner: ownerKey, p_event: ev.id }); await reload(); } catch (e) { alert("Could not reset it."); }
+      };
+      return b;
+    };
+    acts.append(copyBtn(`${base}?e=${ev.token}`, "Copy guest link"), copyBtn(clientUrl, "Copy client link"), toggle,
+      mkReset("Reset client link", "studio_reset_client", "This switches off the current client link and creates a new one. Continue?"),
+      mkReset("Reset manage link", "studio_reset_admin", "This switches off the current manage link and creates a new one. Use it if a manage link was ever sent to a client. Continue?"));
     d.append(h, m, acts); return d;
   }));
 }
