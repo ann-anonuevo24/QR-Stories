@@ -26,7 +26,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px 20px 22px;margin:20px 0 28px}
 .cover{height:min(62vh,440px);border-radius:20px;overflow:hidden;border:3px solid var(--gold);background:var(--line);margin-bottom:6px}
-.cover img{width:100%;height:100%;object-fit:cover;object-position:50% 40%;display:block}
+.cover img,.cover video{width:100%;height:100%;object-fit:cover;object-position:50% 40%;display:block;background:#000}
 .coverprev{width:100%;max-height:220px;object-fit:cover;border-radius:12px;border:2px solid var(--gold);display:block;margin-bottom:8px}
 .pick input[type=file]{font-size:13px;width:100%;margin-top:4px}
 .item{margin:8px 0;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:14px}
@@ -82,7 +82,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 
 <!-- Album: guests (?e=TOKEN) and the couple/admin (?a=ADMINKEY) -->
 <section id="event" class="hide">
-  <div class="cover hide" id="cover"><img id="coverImg" alt="The couple"></div>
+  <div class="cover hide" id="cover"><img id="coverImg" alt="The couple"><video id="coverVid" class="hide" autoplay muted loop playsinline controls></video></div>
   <h1 id="title"></h1>
   <p class="sub" id="tag"></p>
 
@@ -93,9 +93,11 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
     <label for="eGroom">Groom's name</label><input type="text" id="eGroom">
     <label for="eTag">Tagline or caption</label><input type="text" id="eTag" maxlength="140">
     <div class="pick">
-      <label for="fCover">Couple photo (a prenup or wedding photo of both of you)</label>
+      <label for="fCover">Cover photo or video of the couple</label>
+      <p class="meta" id="coverHint"></p>
       <img class="coverprev hide" id="pvCover" alt="">
-      <input type="file" id="fCover" accept="image/*">
+      <video class="coverprev hide" id="pvCoverVid" muted controls playsinline></video>
+      <input type="file" id="fCover" accept="image/*,video/*">
     </div>
     <p><button id="saveSet">Save changes</button> <span id="saveMsg" aria-live="polite"></span></p>
     <h2>Guest QR code</h2>
@@ -143,6 +145,7 @@ let E = null, token = params.get("e"), adminKey = params.get("a"), clientKey = p
 
 const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw error; return data; };
 const pub = (p, opts) => sb.storage.from(CFG.BUCKET).getPublicUrl(p, opts).data.publicUrl;
+const isVideoPath = p => /\.(mp4|mov|m4v|webm|ogv)$/i.test(p || "");
 const show = id => ["invalid", "studio", "event"].forEach(s => $(s).classList.toggle("hide", s !== id));
 const fetchEvent = () => adminKey ? rpc("admin_gallery", { p_admin: adminKey })
   : clientKey ? rpc("client_gallery", { p_client: clientKey })
@@ -178,7 +181,12 @@ function renderEvent(){
   $("uploadBox").classList.toggle("hide", !!clientKey);
   $("dlBox").classList.toggle("hide", !(adminKey || clientKey));
   $("cover").classList.toggle("hide", !E.cover_photo);
-  if (E.cover_photo) $("coverImg").src = pub(E.cover_photo);
+  if (E.cover_photo){
+    const url = pub(E.cover_photo), v = isVideoPath(E.cover_photo);
+    $("coverImg").classList.toggle("hide", v); $("coverVid").classList.toggle("hide", !v);
+    if (v){ if ($("coverVid").getAttribute("src") !== url){ $("coverVid").src = url; $("coverVid").play().catch(() => {}); } }
+    else $("coverImg").src = url;
+  }
   if (adminKey){ $("qrBox").classList.toggle("hide", !E.guest_enabled); $("qrOff").classList.toggle("hide", E.guest_enabled); }
   const up = E.uploads || [];
   $("count").textContent = up.length ? `${up.length} photos and videos` : "Nothing here yet. Be the first to share.";
@@ -234,18 +242,22 @@ async function uploadOne(file, guest){
 
 /* ---- Admin: edit page + QR ---- */
 function initAdmin(){
+  $("coverHint").textContent = `Choose a photo, or a short video up to ${CFG.MAX_MB} MB. A video plays silently on a loop, and guests can turn the sound on.`;
   $("admin").classList.remove("hide");
   fillEditor();
   new QRCode($("qr"), { text: `${base}?e=${E.token}`, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.H });
 }
 function fillEditor(){
   $("eBride").value = E.bride || ""; $("eGroom").value = E.groom || ""; $("eTag").value = E.tagline || "";
-  const p = E.cover_photo;
-  $("pvCover").classList.toggle("hide", !p); if (p) $("pvCover").src = pub(p);
+  const p = E.cover_photo, v = isVideoPath(p);
+  $("pvCover").classList.toggle("hide", !p || v); $("pvCoverVid").classList.toggle("hide", !p || !v);
+  if (p) (v ? $("pvCoverVid") : $("pvCover")).src = pub(p);
 }
 $("fCover").addEventListener("change", e => {
   const f = e.target.files[0]; if (!f) return;
-  $("pvCover").src = URL.createObjectURL(f); $("pvCover").classList.remove("hide");
+  const v = (f.type || "").startsWith("video");
+  $("pvCover").classList.toggle("hide", v); $("pvCoverVid").classList.toggle("hide", !v);
+  (v ? $("pvCoverVid") : $("pvCover")).src = URL.createObjectURL(f);
 });
 
 async function shrink(file){   // phone photos -> 1600 px JPEG
@@ -263,8 +275,12 @@ $("saveSet").onclick = async () => {
     let cover = "";
     const f = $("fCover").files[0];
     if (f){
-      cover = `${E.event_id}/cover-${crypto.randomUUID()}.jpg`;
-      const { error } = await sb.storage.from(CFG.BUCKET).upload(cover, await shrink(f), { contentType: "image/jpeg" });
+      const isVid = (f.type || "").startsWith("video");
+      if (isVid && f.size > CFG.MAX_MB * 1048576) throw new Error(`That video is over ${CFG.MAX_MB} MB. Trim or compress it and try again.`);
+      const ext = isVid ? ((f.name.split(".").pop() || "mp4").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "mp4") : "jpg";
+      cover = `${E.event_id}/cover-${crypto.randomUUID()}.${ext}`;
+      const { error } = await sb.storage.from(CFG.BUCKET).upload(cover, isVid ? f : await shrink(f),
+        { contentType: isVid ? (f.type || "video/mp4") : "image/jpeg" });
       if (error) throw error;
     }
     await rpc("update_event", { p_admin: adminKey, p_bride: $("eBride").value.trim(), p_groom: $("eGroom").value.trim(),
@@ -311,7 +327,7 @@ let ownerKey = "";
 $("sLogin").onclick = async () => {
   ownerKey = $("ownerKey").value;
   try { renderEvents(await rpc("studio_list", { p_owner: ownerKey })); $("sLock").classList.add("hide"); $("sInside").classList.remove("hide"); }
-  catch (e) { $("sMsg").textContent = "That key isn't right."; }
+  catch (e) { const m = (e && e.message) || String(e); $("sMsg").textContent = /forbidden/i.test(m) ? "That key isn't right." : "Could not open the studio: " + m; }
 };
 $("nCreate").onclick = async () => {
   const m = $("nMsg"); m.className = ""; m.textContent = "Creating…";
