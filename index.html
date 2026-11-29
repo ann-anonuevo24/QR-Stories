@@ -25,12 +25,10 @@ button,.btn{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10p
 button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var(--accent)}
 :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:6px 20px 22px;margin:20px 0 28px}
-.hero{display:flex;justify-content:center;gap:20px;margin-bottom:22px}
-.hero figure{margin:0;text-align:center}
-.avatar{width:104px;height:104px;border-radius:50%;object-fit:cover;border:3px solid var(--gold);background:var(--line);display:block}
-.hero figcaption{font-size:13px;color:var(--mute);margin-top:6px}
-.photos{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.photos input[type=file]{font-size:13px;width:100%;margin-top:8px}
+.cover{height:min(62vh,440px);border-radius:20px;overflow:hidden;border:3px solid var(--gold);background:var(--line);margin-bottom:6px}
+.cover img{width:100%;height:100%;object-fit:cover;object-position:50% 40%;display:block}
+.coverprev{width:100%;max-height:220px;object-fit:cover;border-radius:12px;border:2px solid var(--gold);display:block;margin-bottom:8px}
+.pick input[type=file]{font-size:13px;width:100%;margin-top:4px}
 .item{margin:8px 0;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:14px}
 .item .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .item .acts>*{padding:6px 12px;font-size:13px}
@@ -82,10 +80,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 
 <!-- Album: guests (?e=TOKEN) and the couple/admin (?a=ADMINKEY) -->
 <section id="event" class="hide">
-  <div class="hero hide" id="hero">
-    <figure id="brideFig" class="hide"><img class="avatar" id="brideImg" alt=""><figcaption id="brideName"></figcaption></figure>
-    <figure id="groomFig" class="hide"><img class="avatar" id="groomImg" alt=""><figcaption id="groomName"></figcaption></figure>
-  </div>
+  <div class="cover hide" id="cover"><img id="coverImg" alt="The couple"></div>
   <h1 id="title"></h1>
   <p class="sub" id="tag"></p>
 
@@ -94,9 +89,10 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
     <label for="eBride">Bride's name</label><input type="text" id="eBride">
     <label for="eGroom">Groom's name</label><input type="text" id="eGroom">
     <label for="eTag">Tagline or caption</label><input type="text" id="eTag" maxlength="140">
-    <div class="photos">
-      <div><label for="fBride">Bride's photo</label><img class="avatar hide" id="pvBride" alt=""><input type="file" id="fBride" accept="image/*"></div>
-      <div><label for="fGroom">Groom's photo</label><img class="avatar hide" id="pvGroom" alt=""><input type="file" id="fGroom" accept="image/*"></div>
+    <div class="pick">
+      <label for="fCover">Couple photo (a prenup or wedding photo of both of you)</label>
+      <img class="coverprev hide" id="pvCover" alt="">
+      <input type="file" id="fCover" accept="image/*">
     </div>
     <p><button id="saveSet">Save changes</button> <span id="saveMsg" aria-live="polite"></span></p>
     <h2>Guest QR code</h2>
@@ -156,14 +152,8 @@ function renderEvent(){
   $("title").textContent = names;
   document.title = names + " – shared album";
   $("tag").textContent = E.tagline || "Add the photos and videos you take today. They go straight to the couple.";
-  let any = false;
-  for (const k of ["bride", "groom"]){
-    const p = E[k + "_photo"];
-    $(k + "Fig").classList.toggle("hide", !p);
-    if (p){ $(k + "Img").src = pub(p); any = true; }
-    $(k + "Name").textContent = E[k] || "";
-  }
-  $("hero").classList.toggle("hide", !any);
+  $("cover").classList.toggle("hide", !E.cover_photo);
+  if (E.cover_photo) $("coverImg").src = pub(E.cover_photo);
   const up = E.uploads || [];
   $("count").textContent = up.length ? `${up.length} photos and videos` : "Nothing here yet. Be the first to share.";
   $("grid").replaceChildren(...up.map(u => {
@@ -222,19 +212,17 @@ function initAdmin(){
 }
 function fillEditor(){
   $("eBride").value = E.bride || ""; $("eGroom").value = E.groom || ""; $("eTag").value = E.tagline || "";
-  for (const k of ["Bride", "Groom"]){
-    const p = E[k.toLowerCase() + "_photo"];
-    $("pv" + k).classList.toggle("hide", !p); if (p) $("pv" + k).src = pub(p);
-  }
+  const p = E.cover_photo;
+  $("pvCover").classList.toggle("hide", !p); if (p) $("pvCover").src = pub(p);
 }
-for (const k of ["Bride", "Groom"]) $("f" + k).addEventListener("change", e => {
+$("fCover").addEventListener("change", e => {
   const f = e.target.files[0]; if (!f) return;
-  $("pv" + k).src = URL.createObjectURL(f); $("pv" + k).classList.remove("hide");
+  $("pvCover").src = URL.createObjectURL(f); $("pvCover").classList.remove("hide");
 });
 
-async function shrink(file){   // phone photos -> 800 px JPEG
+async function shrink(file){   // phone photos -> 1600 px JPEG
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+  const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
@@ -244,16 +232,16 @@ async function shrink(file){   // phone photos -> 800 px JPEG
 $("saveSet").onclick = async () => {
   const msg = $("saveMsg"); msg.className = ""; msg.textContent = "Saving…";
   try {
-    const paths = {};
-    for (const k of ["bride", "groom"]){
-      const f = $("f" + k[0].toUpperCase() + k.slice(1)).files[0]; if (!f) continue;
-      const path = `${E.event_id}/${k}-${crypto.randomUUID()}.jpg`;
-      const { error } = await sb.storage.from(CFG.BUCKET).upload(path, await shrink(f), { contentType: "image/jpeg" });
+    let cover = "";
+    const f = $("fCover").files[0];
+    if (f){
+      cover = `${E.event_id}/cover-${crypto.randomUUID()}.jpg`;
+      const { error } = await sb.storage.from(CFG.BUCKET).upload(cover, await shrink(f), { contentType: "image/jpeg" });
       if (error) throw error;
-      paths[k] = path;
     }
     await rpc("update_event", { p_admin: adminKey, p_bride: $("eBride").value.trim(), p_groom: $("eGroom").value.trim(),
-      p_tagline: $("eTag").value.trim(), p_bride_photo: paths.bride || "", p_groom_photo: paths.groom || "" });
+      p_tagline: $("eTag").value.trim(), p_cover_photo: cover });
+    $("fCover").value = "";
     await refresh(); fillEditor();
     msg.className = "ok"; msg.textContent = "Saved. Guests see the changes when they reload.";
   } catch (e) { msg.className = "err"; msg.textContent = "Could not save: " + (e.message || e); }
