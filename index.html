@@ -4,12 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#12306b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sinupan">
+<link rel="icon" type="image/png" href="icons/favicon-64.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Shared album</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💍</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,500;1,500&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#fbf6f7;--ink:#2b2030;--mute:#7a6b80;--line:#e8dce0;--accent:#3d6b5d;--gold:#b98f4e;--card:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#1c151f;--ink:#f3eaf1;--mute:#a899ad;--line:#3a2d3f;--accent:#7fb5a3;--gold:#d4ad6c;--card:#261c2a}}
+:root{--bg:#f5f7fc;--ink:#0b1630;--mute:#5d6a88;--line:#dbe2f1;--accent:#12306b;--gold:#c8962e;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1326;--ink:#eef2fb;--mute:#9aa7c4;--line:#27324f;--accent:#4f78cc;--gold:#e0ae45;--card:#131d36}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "DM Sans",system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 main{max-width:680px;margin:0 auto;padding:32px 20px 64px}
@@ -42,21 +48,32 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
 .grid a{color:var(--accent)}
 .del{position:absolute;top:6px;right:6px;padding:4px 9px;font-size:12px;background:#b3261e}
 #qr{display:inline-block;padding:14px;background:#fff;border-radius:12px;margin:10px 0}
+#installBar{margin-bottom:10px;text-align:right}
+#installBar .meta{text-align:left;margin-top:8px}
+.brand{display:block;width:min(100%,380px);height:auto;margin:0 auto 14px;mix-blend-mode:multiply}
+.brand.small{width:min(62%,210px);margin:40px auto 0}
+@media (prefers-color-scheme:dark){.brand{mix-blend-mode:normal;background:#fdfdfd;border-radius:18px;padding:6px}}
 .hide{display:none!important}
 @media print{.noprint{display:none!important}body{background:#fff;color:#000}}
 </style>
 </head>
 <body>
 <main>
+<div id="installBar" class="noprint hide">
+  <button class="ghost" id="installBtn">Install app</button>
+  <p class="meta hide" id="installHelp"></p>
+</div>
 
 <!-- Invalid or missing link -->
 <section id="invalid" class="hide">
+  <img class="brand" src="icons/logo.png" width="760" height="567" alt="Sinupan, Your QR Stories">
   <h1 id="invTitle">This link isn't valid</h1>
   <p class="sub" id="invText">Scan the QR code at your event to open the shared album. If you were sent a link, ask the host for a new one.</p>
 </section>
 
 <!-- Studio: you create events and get the links (open this page with ?studio) -->
 <section id="studio" class="hide">
+  <img class="brand" src="icons/logo.png" width="760" height="567" alt="Sinupan, Your QR Stories">
   <h1>Studio</h1>
   <div id="sLock">
     <label for="ownerKey">Owner key</label>
@@ -126,6 +143,7 @@ button.ghost,.btn.ghost{background:none;color:var(--accent);border:1px solid var
   <h2>Shared so far</h2>
   <p class="meta"><span id="count"></span> <button class="ghost" id="refresh" style="padding:4px 12px;margin-left:8px">Refresh</button></p>
   <div class="grid" id="grid"></div>
+  <img class="brand small" src="icons/logo.png" width="760" height="567" alt="Sinupan, Your QR Stories">
 </section>
 
 </main>
@@ -237,7 +255,7 @@ async function uploadOne(file, guest){
     await (adminKey ? rpc("admin_add_upload", { p_admin: adminKey, p_path: path, p_kind: kind, p_guest: guest })
                     : rpc("add_upload", { p_token: token, p_path: path, p_kind: kind, p_guest: guest }));
   } catch (e) { return fail("uploaded but could not be added to the album."); }
-  bar.style.width = "100%"; label.textContent = `${file.name} uploaded. Thank you!`; label.className = "ok";
+  bar.style.width = "100%"; label.textContent = `${file.name} uploaded. Thank you!\n\nSinupan, Your QR Stories`; label.className = "ok";
 }
 
 /* ---- Admin: edit page + QR ---- */
@@ -393,6 +411,36 @@ function renderEvents(list){
     d.append(h, m, acts); return d;
   }));
 }
+
+/* ---- Install as an app on a phone or computer (not shown to guests) ---- */
+(function setupInstall(){
+  const mine = params.has("studio") || !!adminKey || !!clientKey;
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (adminKey || clientKey){   // installed from a client or manage page: open straight back to that page
+    try {
+      const abs = p => new URL(p, location.href).href;
+      const m = { name: clientKey ? "Your album" : "Sinupan Manage", short_name: clientKey ? "Album" : "Manage",
+        start_url: location.href, scope: new URL("./", location.href).href, display: "standalone",
+        background_color: "#f5f7fc", theme_color: "#12306b",
+        icons: [{ src: abs("icons/icon-192.png"), sizes: "192x192", type: "image/png", purpose: "any" },
+                { src: abs("icons/icon-512.png"), sizes: "512x512", type: "image/png", purpose: "any" },
+                { src: abs("icons/maskable-512.png"), sizes: "512x512", type: "image/png", purpose: "maskable" }] };
+      document.querySelector('link[rel="manifest"]').href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: "application/manifest+json" }));
+    } catch (e) { /* the standard manifest still works */ }
+  }
+  if (mine && !standalone) $("installBar").classList.remove("hide");
+  let deferred = null;
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; });
+  $("installBtn").onclick = async () => {
+    if (deferred){ deferred.prompt(); await deferred.userChoice; deferred = null; return; }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    $("installHelp").textContent = ios
+      ? "On iPhone or iPad, open this page in Safari, tap the Share button, then choose Add to Home Screen."
+      : "On a computer, click the install icon at the right end of the address bar, or open the browser menu and choose Install. On Android, open the browser menu and choose Install app.";
+    $("installHelp").classList.remove("hide");
+  };
+  if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+})();
 
 boot();
 </script>
